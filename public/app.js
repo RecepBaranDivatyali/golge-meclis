@@ -185,7 +185,7 @@ function normalizeServer(u) {
 function serverBase() {
   const saved = localStorage.getItem('gm_server');
   if (saved) return normalizeServer(saved);
-  if (window.SH_DEFAULT_SERVER) return normalizeServer(window.SH_DEFAULT_SERVER);
+  if (isNative() && window.SH_DEFAULT_SERVER) return normalizeServer(window.SH_DEFAULT_SERVER);
   return '';
 }
 
