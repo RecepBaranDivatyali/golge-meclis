@@ -1,0 +1,17 @@
+{
+  "appId": "com.golgemeclis.app",
+  "appName": "Gölge Meclis",
+  "webDir": "public",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#0e131b"
+  },
+  "ios": {
+    "contentInset": "automatic",
+    "backgroundColor": "#0e131b"
+  }
+}

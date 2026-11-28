@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#192230"/>
+      <stop offset="100%" stop-color="#0b0f16"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <rect x="0" y="0" width="512" height="1024" fill="#0f7481" opacity="0.18"/>
+  <rect x="512" y="0" width="512" height="1024" fill="#8f1d32" opacity="0.2"/>
+  <rect x="44" y="44" width="936" height="936" rx="128" fill="none" stroke="#d6af58" stroke-width="10"/>
+  <rect x="72" y="72" width="880" height="880" rx="104" fill="none" stroke="#d6af58" stroke-width="4" opacity="0.55"/>
+  <circle cx="512" cy="444" r="306" fill="#121822" stroke="#d6af58" stroke-width="8"/>
+  <polygon points="382,344 352,240 444,294 512,206 580,294 672,240 642,344" fill="#d6af58"/>
+  <rect x="382" y="354" width="260" height="20" fill="#d6af58"/>
+  <line x1="512" y1="396" x2="512" y2="620" stroke="#f0ece2" stroke-width="14" stroke-linecap="round"/>
+  <rect x="412" y="620" width="200" height="20" fill="#f0ece2"/>
+  <rect x="442" y="604" width="140" height="16" fill="#d6af58"/>
+  <line x1="336" y1="444" x2="688" y2="444" stroke="#f0ece2" stroke-width="14" stroke-linecap="round"/>
+  <circle cx="512" cy="444" r="18" fill="#d6af58"/>
+  <path d="M294,541 A62,39 0 0,0 418,541 Z" fill="#138594" stroke="#f0ece2" stroke-width="5"/>
+  <path d="M606,541 A62,39 0 0,0 730,541 Z" fill="#9c1e36" stroke="#f0ece2" stroke-width="5"/>
+  <rect x="144" y="776" width="736" height="132" rx="18" fill="#10151e" stroke="#d6af58" stroke-width="6"/>
+  <text x="512" y="874" text-anchor="middle" fill="#f0ece2" font-family="Impact, sans-serif" font-size="92">GÖLGE MECLİS</text>
+</svg>
