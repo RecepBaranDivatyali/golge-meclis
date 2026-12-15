@@ -1,8 +1,8 @@
 {
-  "name": "Gölge Meclis — Gizli Rol Kutu Oyunu",
-  "short_name": "Gölge Meclis",
-  "description": "5–10 oyunculu gizli kimlik ve meclis entrikası kutu oyunu. Oda kodu, gizli rol zarfı, ortak masa ekranı, oylama ve yasama akışı.",
-  "lang": "tr",
+  "name": "Shadow Parliament — Hidden Role Board Game",
+  "short_name": "Shadow Parliament",
+  "description": "5–10 player hidden identity and parliament intrigue board game. Room code, secret role envelope, shared table screen, voting and legislative flow.",
+  "lang": "en",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

@@ -1,6 +1,6 @@
 'use strict';
-const CACHE = 'golge-meclis-v1';
-const SHELL = ['/', '/index.html', '/style.css', '/config.js', '/app.js', '/manifest.json', '/icons/icon-192.png', '/icons/icon-512.png'];
+const CACHE = 'golge-meclis-v2';
+const SHELL = ['/', '/index.html', '/style.css', '/config.js', '/i18n.js', '/app.js', '/manifest.json', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

@@ -80,6 +80,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   t('PWA manifest.json sunulur', r.status === 200 && r.json && r.json.display === 'standalone');
   r = await call('GET', '/sw.js');
   t('PWA Service Worker sw.js sunulur', r.status === 200 && r.text.includes('golge-meclis'));
+  r = await call('GET', '/i18n.js');
+  t('Çift dil modülü i18n.js sunulur (EN + TR)', r.status === 200 && r.text.includes('GM_I18N') && r.text.includes('SHADOW PARLIAMENT') && r.text.includes('GÖLGE MECLİS'));
+  r = await post('create', { name: '' });
+  t('Hata yanıtında yapısal errorCode döner', r.status === 400 && r.json && r.json.errorCode === 'ERR_NAME_EMPTY');
 
   // --- Oda akışı ---
   const host = (await post('create', { name: 'Host' })).json;
@@ -105,6 +109,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await wait(200);
   const st = (i) => conns[i].state;
   t('Herkes oyun durumunu alır', conns.every((c) => c.state && c.state.phase === 'nominate'));
+  t('Oyun kayıtları yapısal i18n anahtarı içerir', st(0).log.some((l) => l.i18n && l.i18n.key === 'log.started'));
   t('Roller 3L/1F/1H dağıldı', (() => {
     const roles = conns.map((c) => c.state.you.role).sort().join('');
     return roles === 'FHLLL';

@@ -1,21 +1,42 @@
 ﻿'use strict';
-/* Gölge Meclis – Çok Platformlu (Web, Android, iOS) Oyun & Masa Ekranı İstemcisi */
+/* Shadow Parliament / Gölge Meclis — Multi-platform (Web, Android, iOS) Game & Table Client */
 
 const app = document.getElementById('app');
 const toasts = document.getElementById('toasts');
+const I18N = window.GM_I18N;
+const t = (k, p) => I18N.t(k, p);
 
 let session = null;
 try { session = JSON.parse(localStorage.getItem('gm_session') || 'null'); } catch { session = null; }
 let state = null;
 let es = null;
 let view = null; // 'home' | 'game'
-const ui = { sel: null, key: '', logOpen: false, voteOpen: false, roleOpen: false, roleFace: false,
-  hideOver: false, lastLogId: null, lastLib: null, lastFas: null, busy: false };
+let connState = 'idle'; // 'idle' | 'connecting' | 'open' | 'reconnecting' | 'offline'
+let reconnectTimer = null;
+let reconnectAttempt = 0;
+let lastServerActivity = 0;
+let watchdogTimer = null;
+let wasDisconnected = false;
 
-/* ---------- Özgün Gölge Meclis SVG Amblem ve İkonları ---------- */
+const ui = {
+  sel: null,
+  key: '',
+  logOpen: false,
+  voteOpen: false,
+  roleOpen: false,
+  roleFace: false,
+  hideOver: false,
+  lastLogId: null,
+  lastLib: null,
+  lastFas: null,
+  lastPlayerCount: null,
+  busy: false,
+  inviteCode: '',
+};
+
+/* ---------- Original Shadow Parliament SVG Emblems & Icons ---------- */
 
 const SVG = {
-  // Giriş arması: Taç + Adalet Terazisi
   crest: `<svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
     <circle cx="50" cy="50" r="46" stroke="#d6af58" stroke-width="3"/>
     <polygon points="33,36 28,21 41,29 50,16 59,29 72,21 67,36" fill="#d6af58"/>
@@ -32,7 +53,6 @@ const SVG = {
     <line x1="72" y1="52" x2="80" y2="67" stroke="#d6af58" stroke-width="1.5"/>
   </svg>`,
 
-  // Özgürlük Yasası amblemi: Adalet Terazisi
   scales: `<svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
     <line x1="50" y1="16" x2="50" y2="80" stroke="currentColor" stroke-width="6" stroke-linecap="round"/>
     <rect x="28" y="80" width="44" height="7" rx="2" fill="currentColor"/>
@@ -47,7 +67,6 @@ const SVG = {
     <path d="M62,56 A14,11 0 0,0 90,56 Z" fill="currentColor"/>
   </svg>`,
 
-  // Kumpas Kararnamesi amblemi: Gölge Tacı
   crown: `<svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
     <polygon points="18,68 12,30 34,48 50,20 66,48 88,30 82,68" fill="currentColor"/>
     <rect x="18" y="73" width="64" height="9" rx="2" fill="currentColor"/>
@@ -56,7 +75,6 @@ const SVG = {
     <circle cx="69" cy="56" r="4" fill="#3a0a14"/>
   </svg>`,
 
-  // Gizli Arşiv (3 yasa taslağını incele)
   peek: `<svg viewBox="0 0 80 70" fill="none" xmlns="http://www.w3.org/2000/svg">
     <rect x="16" y="8" width="48" height="36" rx="4" stroke="currentColor" stroke-width="5"/>
     <line x1="25" y1="20" x2="55" y2="20" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>
@@ -65,14 +83,12 @@ const SVG = {
     <path d="M18 61 H62" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" opacity=".55"/>
   </svg>`,
 
-  // İstihbarat (bir üyenin tarafını incele)
   investigate: `<svg viewBox="0 0 80 70" fill="none" xmlns="http://www.w3.org/2000/svg">
     <path d="M8 35 C18 17 62 17 72 35 C62 53 18 53 8 35 Z" stroke="currentColor" stroke-width="5.5"/>
     <circle cx="40" cy="35" r="11" fill="currentColor"/>
     <circle cx="40" cy="35" r="4.5" fill="#180a0f"/>
   </svg>`,
 
-  // Olağanüstü Atama (sıradaki meclis başkanını belirle)
   special: `<svg viewBox="0 0 80 70" fill="none" xmlns="http://www.w3.org/2000/svg">
     <rect x="20" y="54" width="40" height="8" rx="2" fill="currentColor"/>
     <rect x="28" y="45" width="24" height="7" rx="1" fill="currentColor" opacity=".8"/>
@@ -82,14 +98,12 @@ const SVG = {
     </g>
   </svg>`,
 
-  // Meclisten İhraç (kırık mühür)
   kill: `<svg viewBox="0 0 80 80" fill="none" xmlns="http://www.w3.org/2000/svg">
     <circle cx="40" cy="40" r="28" stroke="currentColor" stroke-width="6"/>
     <line x1="22" y1="22" x2="58" y2="58" stroke="currentColor" stroke-width="7" stroke-linecap="round"/>
     <line x1="58" y1="22" x2="22" y2="58" stroke="currentColor" stroke-width="7" stroke-linecap="round"/>
   </svg>`,
 
-  // Özgün Rol Madalyonları
   portraitL: `<svg viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
     <circle cx="60" cy="60" r="54" fill="rgba(12,16,24,.35)" stroke="#d6af58" stroke-width="4"/>
     <line x1="60" y1="24" x2="60" y2="90" stroke="currentColor" stroke-width="6" stroke-linecap="round"/>
@@ -122,47 +136,27 @@ const SVG = {
   </svg>`,
 };
 
-const ROLE = {
-  L: { name: 'TEMSİLCİ', party: 'ÖZGÜRLÜK', icon: '⚖️', art: SVG.portraitL,
-    goal: '5 Özgürlük Yasası kabul ettir ya da Gölge Lider\'i meclisten ihraç et.' },
-  F: { name: 'KUMPASÇI', party: 'KUMPAS', icon: '🎭', art: SVG.portraitF,
-    goal: '6 Kumpas Kararnamesi geçir ya da 3. kararnameden sonra Gölge Lider\'i Başbakan seçtir.' },
-  H: { name: 'GÖLGE LİDER', party: 'KUMPAS', icon: '👑', art: SVG.portraitH,
-    goal: 'Kimliğini gizle. 3. Kumpas Kararnamesinden sonra Başbakan seçilirsen Kumpasçılar kazanır.' },
-};
+function getRole(code) {
+  if (code === 'L') return { name: t('roleLName'), party: t('roleLParty'), icon: '⚖️', art: SVG.portraitL, goal: t('roleLGoal') };
+  if (code === 'F') return { name: t('roleFName'), party: t('roleFParty'), icon: '🎭', art: SVG.portraitF, goal: t('roleFGoal') };
+  return { name: t('roleHName'), party: t('roleHParty'), icon: '👑', art: SVG.portraitH, goal: t('roleHGoal') };
+}
 
-const POWER = {
-  peek: {
-    ic: '📜',
-    name: 'Gizli Arşiv',
-    boardTxt: 'ÜSTTEKİ 3 YASAYI İNCELER',
-    svg: SVG.peek,
-  },
-  investigate: {
-    ic: '👁️',
-    name: 'İstihbarat',
-    boardTxt: 'ÜYENİN TARAFINI İNCELER',
-    svg: SVG.investigate,
-  },
-  special: {
-    ic: '🔨',
-    name: 'Olağanüstü Atama',
-    boardTxt: 'SIRADAKİ BAŞKANI BELİRLER',
-    svg: SVG.special,
-  },
-  kill: {
-    ic: '🚫',
-    name: 'Meclisten İhraç',
-    boardTxt: 'BİR ÜYEYİ İHRAÇ EDER',
-    svg: SVG.kill,
-  },
-};
+function getPower(type) {
+  switch (type) {
+    case 'peek': return { ic: '📜', name: t('powerPeekName'), boardTxt: t('powerPeekBoard'), svg: SVG.peek };
+    case 'investigate': return { ic: '👁️', name: t('powerInvName'), boardTxt: t('powerInvBoard'), svg: SVG.investigate };
+    case 'special': return { ic: '🔨', name: t('powerSpecName'), boardTxt: t('powerSpecBoard'), svg: SVG.special };
+    case 'kill': return { ic: '🚫', name: t('powerKillName'), boardTxt: t('powerKillBoard'), svg: SVG.kill };
+    default: return { ic: '⚡', name: type, boardTxt: '', svg: '' };
+  }
+}
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const byId = (id) => state.players.find((p) => p.id === id);
+const byId = (id) => state && state.players.find((p) => p.id === id);
 const nm = (id) => (byId(id) ? esc(byId(id).name) : '?');
 
-/* ---------- Ağ & Çoklu Platform (Web / Android / iOS) ---------- */
+/* ---------- Network, Mobile Reconnect & Multi-Platform ---------- */
 
 let deferredInstall = null;
 window.addEventListener('beforeinstallprompt', (e) => {
@@ -205,20 +199,59 @@ function safeReplaceHome() {
   try { history.replaceState(null, '', '/'); } catch {}
 }
 
+async function copyText(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {}
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 async function post(path, body) {
   const base = serverBase();
   if (isNative() && !base) {
-    toast('Önce Sunucu Adresi girin (örn. https://golge-meclis.onrender.com veya http://192.168.1.x:3000).', 'bad');
+    toast(t('serverMissingNative'), 'bad');
     return null;
   }
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = ctrl ? setTimeout(() => ctrl.abort(), 35000) : null;
+  const wakeHintId = setTimeout(() => toast(t('serverWaking'), 'info'), 4000);
   try {
-    const r = await fetch(base + '/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    const j = await r.json();
-    if (!r.ok) throw new Error(j.error || 'Hata');
+    const r = await fetch(base + '/api/' + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: ctrl ? ctrl.signal : undefined,
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      throw new Error(I18N.formatError(j.errorCode, j.errorParams, j.error));
+    }
     return j;
   } catch (e) {
-    toast(e.message === 'Failed to fetch' ? 'Sunucuya ulaşılamıyor. Adresi kontrol edin.' : e.message, 'bad');
+    const msg = (e && (e.name === 'AbortError' || e.message === 'Failed to fetch' || /NetworkError|Load failed/i.test(e.message)))
+      ? t('serverUnreachable')
+      : (e && e.message) || t('ERR_SERVER');
+    toast(msg, 'bad');
     return null;
+  } finally {
+    clearTimeout(wakeHintId);
+    if (timeoutId) clearTimeout(timeoutId);
   }
 }
 
@@ -228,28 +261,122 @@ function act(type, extra = {}) {
   post('action', { code: session.code, token: session.token, type, ...extra }).finally(() => { ui.busy = false; });
 }
 
-function connect() {
-  if (es) es.close();
+function setConnState(next) {
+  if (connState === next) return;
+  connState = next;
+  if (view === 'game') render();
+}
+
+function stopWatchdog() {
+  if (watchdogTimer) { clearInterval(watchdogTimer); watchdogTimer = null; }
+  if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+}
+
+function scheduleReconnect() {
+  if (!session || reconnectTimer) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    setConnState('offline');
+    return;
+  }
+  const delay = Math.min(10000, 1500 * Math.pow(1.6, reconnectAttempt));
+  reconnectAttempt++;
+  setConnState('reconnecting');
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    if (session) connect(true);
+  }, delay);
+}
+
+function startWatchdog() {
+  if (watchdogTimer) clearInterval(watchdogTimer);
+  watchdogTimer = setInterval(() => {
+    if (!session || document.hidden) return;
+    if (navigator.onLine === false) {
+      setConnState('offline');
+      return;
+    }
+    // If no state or ping arrived for 35s, treat SSE as zombie and reconnect
+    if (lastServerActivity && Date.now() - lastServerActivity > 35000) {
+      wasDisconnected = true;
+      connect(true);
+    }
+  }, 10000);
+}
+
+function connect(isRetry = false) {
+  if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+  if (es) { try { es.close(); } catch {} es = null; }
+  if (!session) return;
   const base = serverBase();
   if (isNative() && !base) return;
+  if (navigator.onLine === false) {
+    wasDisconnected = true;
+    setConnState('offline');
+    return;
+  }
+  setConnState(isRetry ? 'reconnecting' : 'connecting');
   const q = session.watch
     ? `code=${encodeURIComponent(session.code)}&watch=1`
     : `code=${encodeURIComponent(session.code)}&token=${encodeURIComponent(session.token)}`;
   es = new EventSource(`${base}/api/events?${q}`);
-  es.addEventListener('state', (e) => { state = JSON.parse(e.data); onState(); });
-  es.addEventListener('gone', () => { clearSession(); toast('Oda veya oturum bulunamadı.', 'bad'); });
+  lastServerActivity = Date.now();
+  startWatchdog();
+
+  es.addEventListener('open', () => {
+    lastServerActivity = Date.now();
+    reconnectAttempt = 0;
+    const recovered = wasDisconnected;
+    wasDisconnected = false;
+    setConnState('open');
+    if (recovered) toast(t('reconnected'), 'good');
+  });
+
+  es.addEventListener('ping', () => {
+    lastServerActivity = Date.now();
+    if (connState !== 'open') setConnState('open');
+  });
+
+  es.addEventListener('state', (e) => {
+    lastServerActivity = Date.now();
+    reconnectAttempt = 0;
+    const recovered = wasDisconnected;
+    wasDisconnected = false;
+    connState = 'open';
+    state = JSON.parse(e.data);
+    if (recovered) toast(t('reconnected'), 'good');
+    onState();
+  });
+
+  es.addEventListener('gone', () => {
+    stopWatchdog();
+    clearSession();
+    toast(t('sessionGone'), 'bad');
+  });
+
+  es.onerror = () => {
+    if (!session) return;
+    wasDisconnected = true;
+    try { es.close(); } catch {}
+    es = null;
+    scheduleReconnect();
+  };
 }
 
 function saveSession(s) {
   session = s;
+  wasDisconnected = false;
+  reconnectAttempt = 0;
   localStorage.setItem('gm_session', JSON.stringify(s));
-  connect();
+  connect(false);
 }
 
 function clearSession() {
-  if (es) es.close();
+  stopWatchdog();
+  if (es) { try { es.close(); } catch {} }
   es = null; session = null; state = null; view = null;
-  ui.lastLib = null; ui.lastFas = null;
+  connState = 'idle';
+  wasDisconnected = false;
+  ui.lastLib = null; ui.lastFas = null; ui.lastPlayerCount = null;
   localStorage.removeItem('gm_session');
   render();
 }
@@ -265,24 +392,87 @@ function toast(text, tone = '') {
   while (toasts.children.length > 3) toasts.firstChild.remove();
 }
 
-/* ---------- Ses ve titreşim ---------- */
+/* ---------- Enhanced Sound & Haptics (Web Audio Synthesizer) ---------- */
 
 let audioCtx = null;
 let muted = localStorage.getItem('gm_mute') === '1';
 let lastTurnKey = '';
+
+// Each note: [freqHz, startOffsetSec, durationSec, waveType?, gain?]
 const SOUNDS = {
-  turn: { notes: [[660, 0, .12], [880, .15, .2]], vib: [200, 80, 200] },
-  good: { notes: [[523, 0, .1], [659, .11, .1], [784, .22, .22]], vib: [80] },
-  bad: { notes: [[330, 0, .16], [247, .18, .28]], vib: [150, 60, 150] },
-  win: { notes: [[523, 0, .12], [659, .13, .12], [784, .26, .12], [1047, .39, .35]], vib: [100, 60, 100, 60, 300] },
-  lose: { notes: [[392, 0, .2], [330, .22, .2], [262, .44, .4]], vib: [400] },
+  turn: {
+    notes: [[587.3, 0, 0.12, 'triangle', 0.22], [880, 0.13, 0.22, 'sine', 0.24]],
+    vib: [120, 60, 140],
+  },
+  card: {
+    notes: [[420, 0, 0.045, 'triangle', 0.14], [540, 0.03, 0.05, 'sine', 0.10]],
+    vib: [15],
+  },
+  voteCast: {
+    notes: [[320, 0, 0.06, 'triangle', 0.2], [480, 0.05, 0.09, 'sine', 0.18]],
+    vib: [35],
+  },
+  join: {
+    notes: [[523.3, 0, 0.08, 'sine', 0.14], [659.3, 0.08, 0.12, 'sine', 0.15]],
+    vib: [25],
+  },
+  govPass: {
+    notes: [[440, 0, 0.11, 'triangle', 0.18], [554.4, 0.09, 0.12, 'triangle', 0.2], [659.3, 0.18, 0.24, 'sine', 0.22]],
+    vib: [60],
+  },
+  govFail: {
+    notes: [[293.7, 0, 0.14, 'sawtooth', 0.11], [220, 0.15, 0.24, 'triangle', 0.18]],
+    vib: [100, 50, 100],
+  },
+  lawLib: {
+    notes: [[523.3, 0, 0.12, 'triangle', 0.2], [659.3, 0.11, 0.12, 'triangle', 0.2], [784, 0.22, 0.14, 'sine', 0.22], [1046.5, 0.34, 0.28, 'sine', 0.24]],
+    vib: [70, 40, 90],
+  },
+  lawFas: {
+    notes: [[246.9, 0, 0.18, 'sawtooth', 0.12], [207.7, 0.17, 0.2, 'sawtooth', 0.12], [164.8, 0.35, 0.36, 'triangle', 0.22]],
+    vib: [160, 60, 180],
+  },
+  exec: {
+    notes: [[392, 0, 0.14, 'triangle', 0.2], [311.1, 0.14, 0.14, 'triangle', 0.2], [466.2, 0.28, 0.28, 'sine', 0.22]],
+    vib: [120, 60, 120],
+  },
+  kill: {
+    notes: [[146.8, 0, 0.22, 'sawtooth', 0.18], [110, 0.12, 0.38, 'triangle', 0.26]],
+    vib: [250, 80, 250],
+  },
+  good: {
+    notes: [[523.3, 0, 0.1, 'triangle', 0.18], [659.3, 0.1, 0.1, 'triangle', 0.18], [784, 0.2, 0.22, 'sine', 0.2]],
+    vib: [60],
+  },
+  bad: {
+    notes: [[330, 0, 0.15, 'triangle', 0.18], [246.9, 0.16, 0.26, 'triangle', 0.2]],
+    vib: [130, 50, 130],
+  },
+  win: {
+    notes: [
+      [523.3, 0, 0.12, 'triangle', 0.22],
+      [659.3, 0.12, 0.12, 'triangle', 0.22],
+      [784, 0.24, 0.14, 'triangle', 0.24],
+      [1046.5, 0.38, 0.42, 'sine', 0.26],
+    ],
+    vib: [100, 60, 100, 60, 280],
+  },
+  lose: {
+    notes: [
+      [392, 0, 0.2, 'triangle', 0.2],
+      [349.2, 0.2, 0.2, 'triangle', 0.19],
+      [311.1, 0.4, 0.22, 'triangle', 0.18],
+      [261.6, 0.62, 0.44, 'sine', 0.22],
+    ],
+    vib: [360],
+  },
 };
 
 function unlockAudio() {
   if (!audioCtx) {
     try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch { return; }
   }
-  if (audioCtx.state === 'suspended') audioCtx.resume();
+  if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
 }
 document.addEventListener('pointerdown', unlockAudio);
 
@@ -291,15 +481,17 @@ function notify(kind) {
   const s = SOUNDS[kind];
   if (!s) return;
   if (navigator.vibrate) navigator.vibrate(s.vib);
-  if (!audioCtx || audioCtx.state !== 'running') return;
+  if (!audioCtx) return;
+  if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+  if (audioCtx.state !== 'running') return;
   const t0 = audioCtx.currentTime;
-  for (const [f, st, d] of s.notes) {
+  for (const [f, st, d, wave = 'triangle', peak = 0.22] of s.notes) {
     const o = audioCtx.createOscillator();
     const g = audioCtx.createGain();
-    o.type = 'triangle';
+    o.type = wave;
     o.frequency.value = f;
     g.gain.setValueAtTime(0.0001, t0 + st);
-    g.gain.exponentialRampToValueAtTime(0.25, t0 + st + 0.02);
+    g.gain.exponentialRampToValueAtTime(peak, t0 + st + 0.018);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + st + d);
     o.connect(g).connect(audioCtx.destination);
     o.start(t0 + st);
@@ -326,6 +518,15 @@ function soundsForState(s, prevPhase, newToasts) {
     const mineFas = s.you.party === 'F';
     return (s.winner === 'F') === mineFas ? 'win' : 'lose';
   }
+  // Check specific dramatic events in new toasts first
+  const keys = newToasts.map((l) => l.i18n && l.i18n.key).filter(Boolean);
+  if (keys.includes('log.expelled')) return 'kill';
+  if (keys.includes('log.execPower')) return 'exec';
+  if (keys.includes('log.lawLib') || keys.includes('log.lawLibChaos')) return 'lawLib';
+  if (keys.includes('log.lawFas') || keys.includes('log.lawFasChaos')) return 'lawFas';
+  if (keys.includes('log.govApproved')) return 'govPass';
+  if (keys.includes('log.govRejected') || keys.includes('log.crisisTriggered')) return 'govFail';
+
   if (needsMyAction(s)) {
     const key = [s.phase, s.presidentId, s.chancellorId, s.board.tracker, s.exec && s.exec.type, s.exec && !!s.exec.result].join('|');
     if (key !== lastTurnKey) { lastTurnKey = key; return 'turn'; }
@@ -338,7 +539,7 @@ function soundsForState(s, prevPhase, newToasts) {
   return null;
 }
 
-/* ---------- Durum ---------- */
+/* ---------- State Updates ---------- */
 
 function stateKey(s) {
   return [s.phase, s.presidentId, s.chancellorId, s.board && s.board.fascist, s.board && s.board.liberal,
@@ -352,10 +553,24 @@ function onState() {
   const latest = s.log.length ? s.log[s.log.length - 1].id : 0;
   if (ui.lastLogId == null) ui.lastLogId = latest;
   const newToasts = s.log.filter((l) => l.id > ui.lastLogId && l.toast);
-  for (const l of newToasts) toast(l.text, l.tone);
+  for (const l of newToasts) toast(I18N.formatLog(l), l.tone);
   const prevPhase = ui.prevPhase;
   ui.prevPhase = s.phase;
-  if (s.phase !== 'lobby' && ui.hadState) { const snd = soundsForState(s, prevPhase, newToasts); if (snd) notify(snd); }
+
+  if (s.phase === 'lobby') {
+    if (ui.lastPlayerCount != null && s.players.length > ui.lastPlayerCount) {
+      notify('join');
+    }
+    ui.lastPlayerCount = s.players.length;
+    ui.lastLib = 0;
+    ui.lastFas = 0;
+  } else {
+    ui.lastPlayerCount = s.players.length;
+    if (ui.hadState) {
+      const snd = soundsForState(s, prevPhase, newToasts);
+      if (snd) notify(snd);
+    }
+  }
   ui.hadState = true;
   ui.lastLogId = latest;
   if (s.gameId && s.you && localStorage.getItem('gm_seen') !== s.gameId + s.youId) {
@@ -363,13 +578,25 @@ function onState() {
     ui.roleOpen = true; ui.roleFace = false;
     if (navigator.vibrate) navigator.vibrate(120);
   }
-  if (s.phase === 'lobby') { ui.lastLib = 0; ui.lastFas = 0; }
   if (s.phase !== 'over') ui.hideOver = false;
   if ((s.gameId || (session && session.watch)) && navigator.wakeLock) navigator.wakeLock.request('screen').catch(() => {});
   render();
 }
 
 /* ---------- Render ---------- */
+
+function connBannerHtml() {
+  if (connState !== 'reconnecting' && connState !== 'offline') return '';
+  const msg = connState === 'offline' ? t('networkOffline') : t('reconnecting');
+  return `<div class="conn-banner">
+    <span><span class="spin">⏳</span> ${esc(msg)}</span>
+    <button class="conn-btn" data-act="reconnect">${esc(t('reconnectBtn'))}</button>
+  </div>`;
+}
+
+function langBtnHtml() {
+  return `<button class="lang-btn" data-act="toggleLang" title="${esc(t('langSwitchTitle'))}">🌐 ${esc(t('langSwitch'))}</button>`;
+}
 
 function render() {
   const isTable = Boolean(session && session.watch);
@@ -380,49 +607,74 @@ function render() {
   }
   view = 'game';
   if (isTable) {
-    app.innerHTML = state.phase === 'lobby' ? tableLobbyHtml() : tableGameHtml();
+    app.innerHTML = connBannerHtml() + (state.phase === 'lobby' ? tableLobbyHtml() : tableGameHtml());
     return;
   }
-  if (state.phase === 'lobby') app.innerHTML = lobbyHtml();
-  else app.innerHTML = gameHtml();
+  app.innerHTML = connBannerHtml() + (state.phase === 'lobby' ? lobbyHtml() : gameHtml());
 }
 
 function renderHome() {
   const params = new URLSearchParams(location.search);
-  const code = (params.get('kod') || '').toUpperCase().slice(0, 4);
+  const urlCode = (params.get('code') || params.get('kod') || ui.inviteCode || '').trim().toUpperCase().slice(0, 4);
+  if (urlCode) ui.inviteCode = urlCode;
   const name = localStorage.getItem('gm_name') || '';
   const srv = serverBase();
   const showSrv = isNative() || Boolean(localStorage.getItem('gm_server'));
   app.innerHTML = `
+    <div class="home-topbar">
+      ${langBtnHtml()}
+    </div>
     <div class="hero">
       <div class="gm-crest">
         <div class="gm-crest-emblem">${SVG.crest}</div>
-        <div class="gm-crest-title">GÖLGE MECLİS</div>
-        <div class="gm-crest-sub">GİZLİ KİMLİK &amp; MECLİS ENTRİKASI</div>
+        <div class="gm-crest-title">${esc(t('appCrestTitle'))}</div>
+        <div class="gm-crest-sub">${esc(t('appCrestSub'))}</div>
       </div>
-      <p>5–10 Kişilik Masa &amp; Telefon Oyunu</p>
-      ${deferredInstall ? '<button class="gap" data-act="installPwa">📲 Uygulama Olarak Yükle</button>' : ''}
+      <p>${esc(t('appTagline'))}</p>
+      ${deferredInstall ? `<button class="gap" data-act="installPwa">${esc(t('installPwa'))}</button>` : ''}
     </div>
+    ${urlCode.length === 4 ? `<div class="card-panel accent center invite-banner">
+      <b>✉️ ${esc(t('inviteBanner', { code: urlCode }))}</b>
+    </div>` : ''}
     ${showSrv ? `<div class="card-panel">
-      <h3>🌐 Sunucu Adresi</h3>
-      <input id="serverUrl" type="url" placeholder="https://golge-meclis.onrender.com veya http://192.168.1.x:3000" value="${esc(srv)}" autocomplete="off" autocapitalize="none">
-      <button class="block gap" data-act="saveServer">Bağlantıyı Test Et ve Kaydet</button>
+      <h3>${esc(t('serverTitle'))}</h3>
+      <input id="serverUrl" type="url" placeholder="${esc(t('serverPlaceholder'))}" value="${esc(srv)}" autocomplete="off" autocapitalize="none">
+      <button class="block gap" data-act="saveServer">${esc(t('serverSaveBtn'))}</button>
     </div>` : ''}
     <div class="card-panel">
-      <h3>İsmin</h3>
-      <input id="name" maxlength="16" placeholder="Örn. Ahmet" value="${esc(name)}" autocomplete="off">
+      <h3>${esc(t('yourName'))}</h3>
+      <input id="name" maxlength="16" placeholder="${esc(t('namePlaceholder'))}" value="${esc(name)}" autocomplete="off">
     </div>
-    <div class="card-panel">
-      <h3>Yeni oturum</h3>
-      <button class="primary block" data-act="create">Meclis Odası Kur</button>
-      <button class="block gap" data-act="watchCreate">📺 Masa Ekranı Olarak Oda Kur</button>
-    </div>
-    <div class="card-panel">
-      <h3>Odaya katıl</h3>
-      <input id="code" class="code" maxlength="4" placeholder="KOD" value="${esc(code)}" autocomplete="off" autocapitalize="characters">
-      <button class="block gap" data-act="join">Katıl</button>
-      <button class="block gap" data-act="watchJoin">📺 Masa Ekranı Olarak Bağlan</button>
-    </div>`;
+    ${urlCode.length === 4 ? `
+      <div class="card-panel accent">
+        <h3>${esc(t('joinRoom'))}</h3>
+        <input id="code" class="code" maxlength="4" placeholder="${esc(t('codePlaceholder'))}" value="${esc(urlCode)}" autocomplete="off" autocapitalize="characters">
+        <button class="primary block gap" data-act="join">${esc(t('joinBtn'))}</button>
+        <button class="block gap" data-act="watchJoin">${esc(t('joinTable'))}</button>
+      </div>
+      <div class="card-panel">
+        <h3>${esc(t('newSession'))}</h3>
+        <button class="block" data-act="create">${esc(t('createRoom'))}</button>
+        <button class="block gap" data-act="watchCreate">${esc(t('createTable'))}</button>
+      </div>
+    ` : `
+      <div class="card-panel">
+        <h3>${esc(t('newSession'))}</h3>
+        <button class="primary block" data-act="create">${esc(t('createRoom'))}</button>
+        <button class="block gap" data-act="watchCreate">${esc(t('createTable'))}</button>
+      </div>
+      <div class="card-panel">
+        <h3>${esc(t('joinRoom'))}</h3>
+        <input id="code" class="code" maxlength="4" placeholder="${esc(t('codePlaceholder'))}" value="${esc(urlCode)}" autocomplete="off" autocapitalize="characters">
+        <button class="block gap" data-act="join">${esc(t('joinBtn'))}</button>
+        <button class="block gap" data-act="watchJoin">${esc(t('joinTable'))}</button>
+      </div>
+    `}`;
+
+  if (urlCode.length === 4) {
+    const focusEl = name ? app.querySelector('[data-act="join"]') : document.getElementById('name');
+    if (focusEl) setTimeout(() => focusEl.focus(), 50);
+  }
 }
 
 function lobbyHtml() {
@@ -430,34 +682,43 @@ function lobbyHtml() {
   const n = s.players.length;
   const isHost = s.hostId === s.youId;
   const ri = s.roleInfo;
-  const link = `${shareOrigin()}/?kod=${s.code}`;
-  const tableLink = `${shareOrigin()}/?masa=${s.code}`;
+  const link = `${shareOrigin()}/?code=${s.code}`;
+  const tableLink = `${shareOrigin()}/?table=${s.code}`;
+  const canShare = Boolean(navigator.share);
   return `
+    <div class="topbar">
+      <div class="roomcode">${esc(s.code)}</div>
+      <div class="actions">
+        ${langBtnHtml()}
+        <button data-act="mute" title="${esc(t('muteTitle'))}">${muted ? '🔕' : '🔔'}</button>
+      </div>
+    </div>
     <div class="card-panel center">
-      <div class="muted small">Oda kodu</div>
-      <div class="bigcode">${esc(s.code)}</div>
-      <div class="muted small">Arkadaşların bu kodla katılsın</div>
-      <div class="gap" style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center">
-        <button data-act="copy" data-link="${esc(link)}">🔗 Davet bağlantısını kopyala</button>
-        <button data-act="copy" data-link="${esc(tableLink)}">📺 Masa ekranı bağlantısını kopyala</button>
+      <div class="muted small">${esc(t('roomCode'))}</div>
+      <div class="bigcode clickable-code" data-act="copyCode" data-code="${esc(s.code)}" title="${esc(t('tapCodeToCopy'))}">${esc(s.code)}</div>
+      <div class="muted small">${esc(t('tapCodeToCopy'))}</div>
+      <div class="gap invite-actions">
+        ${canShare ? `<button class="primary" data-act="shareInvite" data-code="${esc(s.code)}" data-link="${esc(link)}">${esc(t('shareInvite'))}</button>` : ''}
+        <button data-act="copy" data-link="${esc(link)}">${esc(t('copyInvite'))}</button>
+        <button data-act="copy" data-link="${esc(tableLink)}">${esc(t('copyTable'))}</button>
       </div>
     </div>
     <div class="card-panel">
-      <h3>Meclis Üyeleri (${n}/${s.maxPlayers})</h3>
+      <h3>${esc(t('membersCount', { n, max: s.maxPlayers }))}</h3>
       <ul class="plist">
         ${s.players.map((p) => `<li><span class="dot ${p.connected ? '' : 'off'}"></span><span style="flex:1">${esc(p.name)}</span>
-          ${p.id === s.hostId ? '<span class="tag gold">Oda sahibi</span>' : ''}
-          ${p.id === s.youId ? '<span class="tag">Sen</span>' : ''}</li>`).join('')}
+          ${p.id === s.hostId ? `<span class="tag gold">${esc(t('hostTag'))}</span>` : ''}
+          ${p.id === s.youId ? `<span class="tag">${esc(t('youTag'))}</span>` : ''}</li>`).join('')}
       </ul>
       <p class="muted small gap">${ri
-        ? `Bu sayıyla: <b>${ri.L} Temsilci</b>, <b>${ri.F} Kumpasçı</b> ve <b>1 Gölge Lider</b>.`
-        : `Oyun ${s.minPlayers}–${s.maxPlayers} üye ile oynanır.`}</p>
+        ? t('roleDist', { L: ri.L, F: ri.F })
+        : esc(t('playerRange', { min: s.minPlayers, max: s.maxPlayers }))}</p>
     </div>
     ${isHost
       ? `<button class="primary block gap" data-act="start" ${n < s.minPlayers ? 'disabled' : ''}>
-          ${n < s.minPlayers ? `En az ${s.minPlayers} üye gerekli` : 'Oturumu Başlat'}</button>`
-      : '<div class="wait"><span class="spin">⏳</span> Oda sahibinin oturumu başlatması bekleniyor…</div>'}
-    <button class="block gap" data-act="leave">Odadan ayrıl</button>`;
+          ${n < s.minPlayers ? esc(t('minPlayersBtn', { min: s.minPlayers })) : esc(t('startSession'))}</button>`
+      : `<div class="wait"><span class="spin">⏳</span> ${esc(t('waitingHost'))}</div>`}
+    <button class="block gap" data-act="leave">${esc(t('leaveRoom'))}</button>`;
 }
 
 function gameHtml() {
@@ -465,13 +726,13 @@ function gameHtml() {
   const me = byId(s.youId);
   return `
     ${topbar()}
-    ${me && !me.alive ? '<div class="card-panel center" style="border-color:var(--fas)">🚫 Meclisten ihraç edildin. Artık konuşamaz ve oy kullanamazsın; izleyebilirsin.</div>' : ''}
+    ${me && !me.alive ? `<div class="card-panel center" style="border-color:var(--fas)">${esc(t('expelledBanner'))}</div>` : ''}
     ${panel()}
     ${boardHtml()}
     ${lastVoteHtml()}
     ${playersHtml()}
     ${logHtml()}
-    ${s.hostId === s.youId ? '<button class="block gap danger" data-act="toLobby">Oturumu Bitir / Lobiye Dön</button>' : ''}
+    ${s.hostId === s.youId ? `<button class="block gap danger" data-act="toLobby">${esc(t('endToLobby'))}</button>` : ''}
     ${s.phase === 'over' && !ui.hideOver ? overHtml() : ''}
     ${ui.roleOpen ? roleModal() : ''}`;
 }
@@ -481,8 +742,9 @@ function topbar() {
   return `<div class="topbar">
     <div class="roomcode">${esc(state.code)}</div>
     <div class="actions">
-      <button data-act="mute" title="Ses ve titreşim">${muted ? '🔕' : '🔔'}</button>
-      ${y ? `<button class="rolechip ${y.role}" data-act="role">🎭 Kimlik Zarfım</button>` : ''}
+      ${langBtnHtml()}
+      <button data-act="mute" title="${esc(t('muteTitle'))}">${muted ? '🔕' : '🔔'}</button>
+      ${y ? `<button class="rolechip ${y.role}" data-act="role">${esc(t('myEnvelope'))}</button>` : ''}
     </div></div>`;
 }
 
@@ -490,12 +752,13 @@ function tableTopbar() {
   return `<div class="topbar">
     <div class="table-id">
       <div class="roomcode">${esc(state.code)}</div>
-      <span class="tag gold">📺 MASA EKRANI</span>
+      <span class="tag gold">${esc(t('tableTag'))}</span>
     </div>
     <div class="actions">
-      <button data-act="mute" title="Ses ve titreşim">${muted ? '🔕' : '🔔'}</button>
-      <button data-act="fullscreen" title="Tam ekran">⛶</button>
-      <button data-act="leave">Çıkış</button>
+      ${langBtnHtml()}
+      <button data-act="mute" title="${esc(t('muteTitle'))}">${muted ? '🔕' : '🔔'}</button>
+      <button data-act="fullscreen" title="${esc(t('fullscreenTitle'))}">⛶</button>
+      <button data-act="leave">${esc(t('exitBtn'))}</button>
     </div></div>`;
 }
 
@@ -503,30 +766,34 @@ function tableLobbyHtml() {
   const s = state;
   const n = s.players.length;
   const ri = s.roleInfo;
-  const link = `${shareOrigin()}/?kod=${s.code}`;
+  const link = `${shareOrigin()}/?code=${s.code}`;
   const ready = n >= s.minPlayers;
+  const canShare = Boolean(navigator.share);
   return `
     ${tableTopbar()}
     <div class="card-panel accent table-banner">
-      ${ready ? '🟢 Meclis oturuma hazır — Oda sahibi telefonundan başlatabilir' : `⏳ En az ${s.minPlayers} üye bekleniyor… (${n}/${s.minPlayers})`}
+      ${ready ? esc(t('tableReady')) : esc(t('tableWaiting', { min: s.minPlayers, n }))}
     </div>
     <div class="table-grid">
       <div class="card-panel center">
-        <div class="muted small">Oda kodu</div>
-        <div class="bigcode" style="font-size:4rem">${esc(s.code)}</div>
-        <p class="muted small">Telefonlardan bu kod veya adresle katılın:</p>
+        <div class="muted small">${esc(t('roomCode'))}</div>
+        <div class="bigcode clickable-code" style="font-size:4rem" data-act="copyCode" data-code="${esc(s.code)}">${esc(s.code)}</div>
+        <p class="muted small">${esc(t('tableJoinHint'))}</p>
         <p style="word-break:break-all;font-weight:600">${esc(link)}</p>
-        <button class="gap" data-act="copy" data-link="${esc(link)}">🔗 Davet bağlantısını kopyala</button>
+        <div class="gap invite-actions">
+          ${canShare ? `<button class="primary" data-act="shareInvite" data-code="${esc(s.code)}" data-link="${esc(link)}">${esc(t('shareInvite'))}</button>` : ''}
+          <button data-act="copy" data-link="${esc(link)}">${esc(t('copyInvite'))}</button>
+        </div>
       </div>
       <div class="card-panel">
-        <h3>Bağlı Üyeler (${n}/${s.maxPlayers})</h3>
+        <h3>${esc(t('connectedMembers', { n, max: s.maxPlayers }))}</h3>
         ${n ? `<ul class="plist">
           ${s.players.map((p) => `<li><span class="dot ${p.connected ? '' : 'off'}"></span><span style="flex:1">${esc(p.name)}</span>
-            ${p.id === s.hostId ? '<span class="tag gold">Oda sahibi</span>' : ''}</li>`).join('')}
-        </ul>` : '<p class="muted">Henüz kimse katılmadı. İlk giren üye oda sahibi olur.</p>'}
+            ${p.id === s.hostId ? `<span class="tag gold">${esc(t('hostTag'))}</span>` : ''}</li>`).join('')}
+        </ul>` : `<p class="muted">${esc(t('tableNoMembers'))}</p>`}
         <p class="muted small gap">${ri
-          ? `Bu sayıyla: <b>${ri.L} Temsilci</b>, <b>${ri.F} Kumpasçı</b> ve <b>1 Gölge Lider</b>.`
-          : `Oyun ${s.minPlayers}–${s.maxPlayers} üye ile oynanır.`}</p>
+          ? t('roleDist', { L: ri.L, F: ri.F })
+          : esc(t('playerRange', { min: s.minPlayers, max: s.maxPlayers }))}</p>
       </div>
     </div>`;
 }
@@ -539,26 +806,28 @@ function tableStatusHtml() {
   let msg = '';
   switch (s.phase) {
     case 'nominate':
-      msg = `<span class="plaque-baskan">Meclis Başkanı</span> <b>${P}</b> Başbakan adayı seçiyor…`;
+      msg = t('tableNominate', { P });
       break;
     case 'vote':
-      msg = `🗳️ Oylama: <span class="plaque-baskan">Meclis Başkanı</span> <b>${P}</b> · <span class="plaque-sansolye">Başbakan</span> <b>${C}</b> <span class="muted">(${s.voted.length}/${alive.length} oy)</span>`;
+      msg = t('tableVote', { P, C, voted: s.voted.length, alive: alive.length });
       break;
     case 'legPresident':
-      msg = `📜 <span class="plaque-baskan">Meclis Başkanı</span> <b>${P}</b> 3 yasa taslağından 1'ini arşive atıyor…`;
+      msg = t('tableLegPres', { P });
       break;
     case 'legChancellor':
-      msg = `⚖️ <span class="plaque-sansolye">Başbakan</span> <b>${C}</b> onaylayacağı yasayı seçiyor…`;
+      msg = t('tableLegChan', { C });
       break;
     case 'vetoResponse':
-      msg = `✋ <span class="plaque-sansolye">Başbakan</span> <b>${C}</b> VETO önerdi — <span class="plaque-baskan">Meclis Başkanı</span> <b>${P}</b> karar veriyor…`;
+      msg = t('tableVeto', { P, C });
       break;
-    case 'exec':
-      msg = `${POWER[s.exec.type].ic} <span class="plaque-baskan">Meclis Başkanı</span> <b>${P}</b> yetki kullanıyor: <b>${POWER[s.exec.type].name}</b>`;
+    case 'exec': {
+      const pw = getPower(s.exec.type);
+      msg = t('tableExec', { ic: pw.ic, P, power: esc(pw.name) });
       break;
+    }
     case 'over': {
       const L = s.winner === 'L';
-      msg = `${L ? '⚖️ TEMSİLCİLER KAZANDI!' : '👑 KUMPASÇILAR KAZANDI!'} <span class="muted">— ${esc(s.winReason || '')}</span>`;
+      msg = `${esc(L ? t('tableWinL') : t('tableWinF'))} <span class="muted">— ${esc(I18N.formatWinReason(s))}</span>`;
       break;
     }
   }
@@ -573,7 +842,7 @@ function tableGameHtml() {
     <div class="table-grid">
       <div>
         ${boardHtml()}
-        ${s.phase === 'over' ? `<div class="card-panel"><h3>🎭 Açıklanan Kimlikler</h3><div class="players">${roleSummaryItems(s.players, null)}</div></div>` : ''}
+        ${s.phase === 'over' ? `<div class="card-panel"><h3>${esc(t('revealedIds'))}</h3><div class="players">${roleSummaryItems(s.players, null)}</div></div>` : ''}
       </div>
       <div>
         ${playersHtml()}
@@ -583,14 +852,14 @@ function tableGameHtml() {
     </div>`;
 }
 
-/* --- Özgün Gölge Meclis Oyun Tahtası --- */
+/* --- Shadow Parliament Board --- */
 
 function tileHtml(type, isNew) {
   const isL = type === 'L';
   return `<div class="gm-tile ${isL ? 'lib' : 'fas'}${isNew ? ' new-tile' : ''}">
     <div class="gm-tile-in">
       ${isL ? SVG.scales : SVG.crown}
-      <div class="gm-tile-lbl">${isL ? 'ÖZGÜRLÜK' : 'KUMPAS'}</div>
+      <div class="gm-tile-lbl">${esc(isL ? t('tileLib') : t('tileFas'))}</div>
     </div>
   </div>`;
 }
@@ -610,8 +879,9 @@ function boardHtml() {
     if (pw === 'win') {
       inner = `<div class="pw-svg" style="color:var(--gold)">${SVG.crown}</div>`;
     } else if (pw) {
-      const vetoTxt = i === 4 ? '<br><span style="color:var(--gold)">VETO AÇIK</span>' : '';
-      inner = `<div class="pw-svg">${POWER[pw].svg}</div><div class="pw-txt">${POWER[pw].boardTxt}${vetoTxt}</div>`;
+      const pInfo = getPower(pw);
+      const vetoTxt = i === 4 ? `<br><span style="color:var(--gold)">${esc(t('vetoOpenShort'))}</span>` : '';
+      inner = `<div class="pw-svg">${pInfo.svg}</div><div class="pw-txt">${esc(pInfo.boardTxt)}${vetoTxt}</div>`;
     }
     const tile = i < b.fascist ? tileHtml('F', newFas && i === b.fascist - 1) : '';
     return `<div class="gm-slot ${cls} ${next} ${winCls}">${inner}${tile}</div>`;
@@ -630,83 +900,80 @@ function boardHtml() {
 
   const trackerHtml = [0, 1, 2, 3].map((step) => {
     const st = step === b.tracker ? 'active' : (step < b.tracker ? 'passed' : '');
-    const arrow = step < 3 ? '<span class="gm-arr">RET ➜</span>' : '';
+    const arrow = step < 3 ? `<span class="gm-arr">${esc(t('crisisArrow'))}</span>` : '';
     return `<span class="gm-pip ${st}"><span>${step === b.tracker ? '◆' : ''}</span></span>${arrow}`;
   }).join('');
 
   return `<div class="gm-board-wrap">
-    <!-- KUMPAS KARARNAMELERİ -->
     <div class="gm-track fas ${hot ? 'fas-hot' : ''}">
       <div class="gm-head">
-        <div class="gm-title">KUMPAS KARARNAMELERİ</div>
+        <div class="gm-title">${esc(t('fasTrackTitle'))}</div>
         <div class="gm-line"></div>
         <div class="gm-count">${b.fascist}/6</div>
       </div>
       <div class="fas-danger-bar">
-        <span>${hot ? '⚠️ ' : ''}GÖLGE LİDER BAŞBAKAN SEÇİLİRSE KUMPASÇILAR KAZANIR${b.vetoUnlocked ? ' · VETO AÇIK' : ''}</span>
+        <span>${hot ? '⚠️ ' : ''}${esc(t('fasDangerBar'))}${b.vetoUnlocked ? esc(t('fasVetoSuffix')) : ''}</span>
       </div>
       <div class="gm-slots fas-slots">${fasSlots}</div>
     </div>
 
-    <!-- ÜYE DAĞILIMI BİLGİ ŞERİDİ -->
     <div class="gm-mid-rules">
-      <div class="${n <= 6 ? 'active' : ''}">5–6 ÜYE: 1 KUMPASÇI + GÖLGE LİDER · GÖLGE LİDER KUMPASÇIYI TANIR</div>
-      <div class="${n >= 7 && n <= 8 ? 'active' : ''}">7–8 ÜYE: 2 KUMPASÇI + GÖLGE LİDER · GÖLGE LİDER KUMPASÇILARI TANIMAZ</div>
-      <div class="${n >= 9 ? 'active' : ''}">9–10 ÜYE: 3 KUMPASÇI + GÖLGE LİDER · GÖLGE LİDER KUMPASÇILARI TANIMAZ</div>
+      <div class="${n <= 6 ? 'active' : ''}">${esc(t('rule56'))}</div>
+      <div class="${n >= 7 && n <= 8 ? 'active' : ''}">${esc(t('rule78'))}</div>
+      <div class="${n >= 9 ? 'active' : ''}">${esc(t('rule910'))}</div>
     </div>
 
-    <!-- ÖZGÜRLÜK YASALARI -->
     <div class="gm-track lib">
       <div class="gm-head">
-        <div class="gm-title">ÖZGÜRLÜK YASALARI</div>
+        <div class="gm-title">${esc(t('libTrackTitle'))}</div>
         <div class="gm-line"></div>
         <div class="gm-count">${b.liberal}/5</div>
       </div>
       <div class="lib-body">
-        <div class="gm-pile" title="Yasa Destesi">
+        <div class="gm-pile" title="${esc(t('deckTooltip'))}">
           <span class="gm-pile-count">${b.drawCount}</span>
-          <span class="gm-pile-title">DESTE</span>
+          <span class="gm-pile-title">${esc(t('deckTitle'))}</span>
         </div>
         <div class="gm-slots lib-slots">${libSlots}</div>
-        <div class="gm-pile" title="Arşiv (Atık)">
+        <div class="gm-pile" title="${esc(t('archiveTooltip'))}">
           <span class="gm-pile-count">${b.discardCount}</span>
-          <span class="gm-pile-title">ARŞİV</span>
+          <span class="gm-pile-title">${esc(t('archiveTitle'))}</span>
         </div>
       </div>
       <div class="gm-tracker">
-        <span class="gm-tracker-lbl">KRİZ SAYACI ◆</span>
+        <span class="gm-tracker-lbl">${esc(t('crisisLabel'))}</span>
         ${trackerHtml}
-        <span class="gm-arr">ÜSTTEKİ YASA OTOMATİK GEÇER</span>
+        <span class="gm-arr">${esc(t('crisisAuto'))}</span>
       </div>
     </div>
   </div>`;
 }
 
-/* --- Oyuncular --- */
+/* --- Players --- */
 
 function playersHtml() {
   const s = state;
   const allies = (s.you && s.you.allies) || [];
   const inv = (s.exec && s.exec.investigated) || [];
-  return `<h3 class="gap" style="margin-top:16px">Meclis Üyeleri (oturma sırası)</h3><div class="players">
+  return `<h3 class="gap" style="margin-top:16px">${esc(t('membersOrder'))}</h3><div class="players">
     ${s.players.map((p) => {
       const tags = [];
-      if (p.id === s.presidentId) tags.push('<span class="plaque-baskan">Meclis Başkanı</span>');
-      if (p.id === s.chancellorId) tags.push(`<span class="plaque-sansolye">${s.phase === 'vote' ? 'Başbakan Adayı' : 'Başbakan'}</span>`);
-      if (p.alive && s.termLimited.includes(p.id)) tags.push('<span class="tag">Önceki hükümet</span>');
-      if (p.alive && s.phase === 'vote' && s.voted.includes(p.id)) tags.push('<span class="tag">✔ oy verdi</span>');
+      if (p.id === s.presidentId) tags.push(`<span class="plaque-baskan">${esc(t('plaquePres'))}</span>`);
+      if (p.id === s.chancellorId) tags.push(`<span class="plaque-sansolye">${esc(s.phase === 'vote' ? t('plaqueChanCand') : t('plaqueChan'))}</span>`);
+      if (p.alive && s.termLimited.includes(p.id)) tags.push(`<span class="tag">${esc(t('prevGov'))}</span>`);
+      if (p.alive && s.phase === 'vote' && s.voted.includes(p.id)) tags.push(`<span class="tag">${esc(t('votedTag'))}</span>`);
       const al = allies.find((a) => a.id === p.id);
-      if (al && !ui.roleOpen && s.phase !== 'over') tags.push(`<span class="tag fas">${al.role === 'H' ? '👑 Gölge Lider' : '🎭 Kumpasçı'}</span>`);
-      if (s.phase === 'over' && p.role) tags.push(`<span class="tag ${p.role === 'L' ? 'lib' : 'fas'}">${ROLE[p.role].name}</span>`);
-      if (inv.includes(p.id)) tags.push('<span class="tag">👁️ incelendi</span>');
-      if (!p.alive) tags.push('<span class="tag fas">🚫 ihraç</span>');
+      if (al && !ui.roleOpen && s.phase !== 'over') tags.push(`<span class="tag fas">${esc(al.role === 'H' ? t('allyHShort') : t('allyFShort'))}</span>`);
+      if (s.phase === 'over' && p.role) tags.push(`<span class="tag ${p.role === 'L' ? 'lib' : 'fas'}">${esc(getRole(p.role).name)}</span>`);
+      if (inv.includes(p.id)) tags.push(`<span class="tag">${esc(t('investigatedTag'))}</span>`);
+      if (!p.alive) tags.push(`<span class="tag fas">${esc(t('expelledTag'))}</span>`);
       return `<div class="pl ${p.alive ? '' : 'dead'} ${p.id === s.youId ? 'me' : ''}">
         <span class="seat">${p.seat + 1}</span><span class="dot ${p.connected ? '' : 'off'}"></span>
-        <span class="nm">${esc(p.name)}${p.id === s.youId ? ' (sen)' : ''}</span><span class="tags">${tags.join('')}</span></div>`;
+        <span class="nm">${esc(p.name)}${p.id === s.youId ? esc(t('youParen')) : ''}</span><span class="tags">${tags.join('')}</span></div>`;
     }).join('')}</div>`;
 }
 
-/* --- Son oylama --- */
+/* --- Last Vote & Minutes --- */
 
 function lastVoteHtml(alwaysOpen = false) {
   const lv = state.lastVote;
@@ -715,11 +982,11 @@ function lastVoteHtml(alwaysOpen = false) {
   const nein = Object.keys(lv.votes).length - ja;
   const open = alwaysOpen || ui.voteOpen;
   return `<div class="card-panel">
-    <div class="meta"><b>Son oylama: <span style="color:${lv.passed ? 'var(--lib-hi)' : 'var(--fas-hi)'}">${lv.passed ? 'KABUL' : 'RET'}</span> (${ja} Kabul – ${nein} Ret)</b>
-      ${alwaysOpen ? '' : `<button style="padding:6px 10px;font-size:.8rem" data-act="voteDetail">${ui.voteOpen ? 'Gizle' : 'Kim ne dedi?'}</button>`}</div>
-    <div class="muted small">Meclis Başkanı ${nm(lv.presidentId)} · Başbakan ${nm(lv.chancellorId)}</div>
+    <div class="meta"><b>${esc(t('lastVoteTitle'))} <span style="color:${lv.passed ? 'var(--lib-hi)' : 'var(--fas-hi)'}">${esc(lv.passed ? t('voteAye') : t('voteNay'))}</span> ${esc(t('voteSummary', { ja, nein }))}</b>
+      ${alwaysOpen ? '' : `<button style="padding:6px 10px;font-size:.8rem" data-act="voteDetail">${esc(ui.voteOpen ? t('hideBtn') : t('whoVotedBtn'))}</button>`}</div>
+    <div class="muted small">${esc(t('plaquePres'))} ${nm(lv.presidentId)} · ${esc(t('plaqueChan'))} ${nm(lv.chancellorId)}</div>
     ${open ? `<div class="votes">${Object.entries(lv.votes).map(([id, v]) =>
-      `<span><span>${nm(id)}</span><span class="${v ? 'v-ja' : 'v-nein'}">${v ? 'KABUL' : 'RET'}</span></span>`).join('')}</div>` : ''}
+      `<span><span>${nm(id)}</span><span class="${v ? 'v-ja' : 'v-nein'}">${esc(v ? t('voteAye') : t('voteNay'))}</span></span>`).join('')}</div>` : ''}
   </div>`;
 }
 
@@ -727,13 +994,13 @@ function logHtml(alwaysOpen = false, limit = 60) {
   const items = [...state.log].reverse().slice(0, limit);
   const open = alwaysOpen || ui.logOpen;
   return `<div class="card-panel">
-    <div class="meta"><b>Meclis Tutanağı</b>${alwaysOpen ? '' : `<button style="padding:6px 10px;font-size:.8rem" data-act="logToggle">${ui.logOpen ? 'Gizle' : 'Göster'}</button>`}</div>
-    ${open ? `<div class="log">${items.map((l) => `<div class="${l.tone}">${esc(l.text)}</div>`).join('')}</div>`
-      : `<div class="muted small gap">${items[0] ? esc(items[0].text) : ''}</div>`}
+    <div class="meta"><b>${esc(t('minutesTitle'))}</b>${alwaysOpen ? '' : `<button style="padding:6px 10px;font-size:.8rem" data-act="logToggle">${esc(ui.logOpen ? t('hideBtn') : t('showBtn'))}</button>`}</div>
+    ${open ? `<div class="log">${items.map((l) => `<div class="${l.tone}">${esc(I18N.formatLog(l))}</div>`).join('')}</div>`
+      : `<div class="muted small gap">${items[0] ? esc(I18N.formatLog(items[0])) : ''}</div>`}
   </div>`;
 }
 
-/* --- Eylem paneli --- */
+/* --- Action Panel --- */
 
 const waitBox = (txt) => `<div class="card-panel"><div class="wait"><span class="spin">⏳</span> ${txt}</div></div>`;
 
@@ -741,7 +1008,7 @@ function picker(ids, labelFn, disabledFn) {
   return `<div class="picker">${ids.map((id) => {
     const dis = disabledFn ? disabledFn(id) : null;
     return `<button class="pick ${ui.sel === id ? 'sel' : ''}" data-act="pick" data-id="${id}" ${dis ? 'disabled' : ''}>
-      <span>${esc(byId(id).name)}</span><span class="muted small">${dis || ''}</span></button>`;
+      <span>${esc(byId(id).name)}</span><span class="muted small">${dis ? esc(dis) : ''}</span></button>`;
   }).join('')}</div>`;
 }
 
@@ -751,8 +1018,8 @@ function policyCards(hand, selectable) {
       ${selectable ? `data-act="pickCard" data-i="${i}"` : 'tabindex="-1"'}>
       <div class="policy-inner">
         <div class="policy-emblem">${c === 'L' ? SVG.scales : SVG.crown}</div>
-        <div class="policy-name">${c === 'L' ? 'ÖZGÜRLÜK' : 'KUMPAS'}</div>
-        <div class="policy-sub">${c === 'L' ? 'YASA TASLAĞI' : 'KARARNAME'}</div>
+        <div class="policy-name">${esc(c === 'L' ? t('tileLib') : t('tileFas'))}</div>
+        <div class="policy-sub">${esc(c === 'L' ? t('cardLibSub') : t('cardFasSub'))}</div>
       </div>
     </button>`).join('')}</div>`;
 }
@@ -769,52 +1036,51 @@ function panel() {
 
   switch (s.phase) {
     case 'nominate': {
-      if (!isPres) return waitBox(`<span class="plaque-baskan">Meclis Başkanı</span> <b>${P}</b> Başbakan adayı seçiyor…`);
-      return `<div class="card-panel accent"><h3><span class="plaque-baskan">Meclis Başkanı</span> Sensin</h3><p>Başbakan adayını belirle.</p>
-        ${picker(others, null, (id) => (s.eligible.includes(id) ? null : (s.termLimited.includes(id) ? 'Önceki hükümet' : '—')))}
-        <button class="primary block" data-act="nominate" ${ui.sel ? '' : 'disabled'}>Başbakan Adayı Göster</button></div>`;
+      if (!isPres) return waitBox(t('waitNominate', { P }));
+      return `<div class="card-panel accent"><h3>${t('youArePres')}</h3><p>${esc(t('pickPmPrompt'))}</p>
+        ${picker(others, null, (id) => (s.eligible.includes(id) ? null : (s.termLimited.includes(id) ? t('prevGov') : '—')))}
+        <button class="primary block" data-act="nominate" ${ui.sel ? '' : 'disabled'}>${esc(t('nominateBtn'))}</button></div>`;
     }
     case 'vote': {
-      const head = `<h3>Meclis Oylaması</h3><p><span class="plaque-baskan">Meclis Başkanı</span> <b>${P}</b> · <span class="plaque-sansolye">Başbakan</span> <b>${C}</b></p>`;
-      if (!me || !me.alive) return `<div class="card-panel">${head}<div class="wait">Oylama sürüyor (${s.voted.length}/${alive.length})</div></div>`;
+      const head = `<h3>${esc(t('voteTitle'))}</h3><p><span class="plaque-baskan">${esc(t('plaquePres'))}</span> <b>${P}</b> · <span class="plaque-sansolye">${esc(t('plaqueChan'))}</span> <b>${C}</b></p>`;
+      if (!me || !me.alive) return `<div class="card-panel">${head}<div class="wait">${esc(t('voteInProgress', { voted: s.voted.length, alive: alive.length }))}</div></div>`;
       if (s.myVote != null)
-        return `<div class="card-panel">${head}<div class="wait">Oyun: <span class="${s.myVote ? 'v-ja' : 'v-nein'}">${s.myVote ? 'KABUL' : 'RET'}</span><br>
-          <span class="small">Diğer üyeler bekleniyor (${s.voted.length}/${alive.length})</span></div></div>`;
+        return `<div class="card-panel">${head}<div class="wait">${esc(t('yourVote'))} <span class="${s.myVote ? 'v-ja' : 'v-nein'}">${esc(s.myVote ? t('voteAye') : t('voteNay'))}</span><br>
+          <span class="small">${esc(t('waitingOthers', { voted: s.voted.length, alive: alive.length }))}</span></div></div>`;
       return `<div class="card-panel accent">${head}
         <div class="row">
-          <button class="ja" data-act="vote" data-v="1"><span class="ballot-word">KABUL</span><span class="ballot-sub">HÜKÜMETİ ONAYLA</span></button>
-          <button class="nein" data-act="vote" data-v="0"><span class="ballot-word">RET</span><span class="ballot-sub">HÜKÜMETİ REDDET</span></button>
+          <button class="ja" data-act="vote" data-v="1"><span class="ballot-word">${esc(t('voteAye'))}</span><span class="ballot-sub">${esc(t('voteAyeSub'))}</span></button>
+          <button class="nein" data-act="vote" data-v="0"><span class="ballot-word">${esc(t('voteNay'))}</span><span class="ballot-sub">${esc(t('voteNaySub'))}</span></button>
         </div>
-        <p class="muted small center gap">Oylar herkes oy verince aynı anda açıklanır.</p></div>`;
+        <p class="muted small center gap">${esc(t('voteSecretHint'))}</p></div>`;
     }
     case 'legPresident': {
-      if (!isPres) return waitBox(`<span class="plaque-baskan">Meclis Başkanı</span> <b>${P}</b> 3 yasa taslağından 1'ini eliyor…`);
-      return `<div class="card-panel accent"><h3><span class="plaque-baskan">Meclis Başkanı</span> · 3 Taslak Çektin</h3>
-        <p>Arşive atacağın 1 taslağı seç. Kalan 2 taslak Başbakan'a iletilir.</p>
+      if (!isPres) return waitBox(t('waitLegPres', { P }));
+      return `<div class="card-panel accent"><h3>${t('presDrewTitle')}</h3>
+        <p>${esc(t('presDrewDesc'))}</p>
         ${policyCards(s.hand, true)}
-        <button class="primary block" data-act="discard" ${ui.sel == null ? 'disabled' : ''}>Seçili Taslağı Arşive At</button></div>`;
+        <button class="primary block" data-act="discard" ${ui.sel == null ? 'disabled' : ''}>${esc(t('archiveSelectedBtn'))}</button></div>`;
     }
     case 'legChancellor': {
-      if (!isChan) return waitBox(`<span class="plaque-sansolye">Başbakan</span> <b>${C}</b> onaylayacağı yasayı seçiyor…`);
-      return `<div class="card-panel accent"><h3><span class="plaque-sansolye">Başbakan</span> Sensin</h3>
-        <p>Arşive atacağın taslağı seç. <b>Kalan yasa yürürlüğe girer.</b></p>
+      if (!isChan) return waitBox(t('waitLegChan', { C }));
+      return `<div class="card-panel accent"><h3>${t('youAreChan')}</h3>
+        <p>${t('chanDesc')}</p>
         ${policyCards(s.hand, true)}
-        <button class="primary block" data-act="discard" ${ui.sel == null ? 'disabled' : ''}>Seçili Taslağı Arşive At</button>
-        ${s.vetoAvailable ? '<button class="block gap danger" data-act="veto">Veto Yetkisini Kullan</button>' : ''}</div>`;
+        <button class="primary block" data-act="discard" ${ui.sel == null ? 'disabled' : ''}>${esc(t('archiveSelectedBtn'))}</button>
+        ${s.vetoAvailable ? `<button class="block gap danger" data-act="veto">${esc(t('proposeVetoBtn'))}</button>` : ''}</div>`;
     }
     case 'vetoResponse': {
-      if (!isPres) return waitBox(`<span class="plaque-sansolye">Başbakan</span> <b>${C}</b> veto önerdi, Meclis Başkanı karar veriyor…`);
-      return `<div class="card-panel accent"><h3>Veto Önerisi</h3><p>Başbakan eldeki iki taslağı da rafa kaldırmak istiyor.
-        Onaylarsan kriz sayacı 1 ilerler.</p>${policyCards(s.hand, false)}
+      if (!isPres) return waitBox(t('waitVeto', { C }));
+      return `<div class="card-panel accent"><h3>${esc(t('vetoTitle'))}</h3><p>${esc(t('vetoDesc'))}</p>${policyCards(s.hand, false)}
         <div class="row">
-          <button class="ja" data-act="vetoAnswer" data-v="1"><span class="ballot-word">KABUL</span><span class="ballot-sub">VETOYU ONAYLA</span></button>
-          <button class="nein" data-act="vetoAnswer" data-v="0"><span class="ballot-word">RET</span><span class="ballot-sub">VETOYU REDDET</span></button>
+          <button class="ja" data-act="vetoAnswer" data-v="1"><span class="ballot-word">${esc(t('voteAye'))}</span><span class="ballot-sub">${esc(t('voteVetoAyeSub'))}</span></button>
+          <button class="nein" data-act="vetoAnswer" data-v="0"><span class="ballot-word">${esc(t('voteNay'))}</span><span class="ballot-sub">${esc(t('voteVetoNaySub'))}</span></button>
         </div></div>`;
     }
     case 'exec': return execPanel(isPres, others);
     case 'over':
-      return `<div class="card-panel center"><b>Oturum sona erdi.</b>
-        ${ui.hideOver ? '<button class="block gap" data-act="showOver">Sonucu göster</button>' : ''}</div>`;
+      return `<div class="card-panel center"><b>${esc(t('sessionOver'))}</b>
+        ${ui.hideOver ? `<button class="block gap" data-act="showOver">${esc(t('showResultBtn'))}</button>` : ''}</div>`;
   }
   return '';
 }
@@ -824,74 +1090,77 @@ function execPanel(isPres, others) {
   const ex = s.exec;
   const P = nm(s.presidentId);
   if (!isPres) {
-    const t = { peek: 'destenin üstündeki 3 yasayı inceliyor', investigate: 'bir üyenin taraf dosyasını inceliyor',
-      special: 'sıradaki Meclis Başkanını belirliyor', kill: 'kimi meclisten ihraç edeceğine karar veriyor' }[ex.type];
-    return waitBox(`<span class="plaque-baskan">Meclis Başkanı</span> <b>${P}</b> ${t}…`);
+    const map = { peek: 'waitExecPeek', investigate: 'waitExecInv', special: 'waitExecSpec', kill: 'waitExecKill' };
+    return waitBox(t('waitExecWrap', { P, action: esc(t(map[ex.type])) }));
   }
-  const head = `<h3>${POWER[ex.type].ic} ${POWER[ex.type].name}</h3>`;
+  const pw = getPower(ex.type);
+  const head = `<h3>${pw.ic} ${esc(pw.name)}</h3>`;
   if (ex.type === 'peek')
-    return `<div class="card-panel accent">${head}<p>Yasa destesinin en üstündeki 3 taslak (soldan sağa sırayla). Yalnızca sen görüyorsun.</p>
-      ${policyCards(ex.cards, false)}<button class="primary block" data-act="ack">İnceledim, devam et</button></div>`;
+    return `<div class="card-panel accent">${head}<p>${esc(t('peekDesc'))}</p>
+      ${policyCards(ex.cards, false)}<button class="primary block" data-act="ack">${esc(t('peekAckBtn'))}</button></div>`;
   if (ex.type === 'investigate') {
     if (ex.result) {
       const L = ex.result.party === 'L';
-      return `<div class="card-panel accent">${head}<p><b>${nm(ex.result.targetId)}</b> üyesinin gizli taraf dosyası:</p>
+      return `<div class="card-panel accent">${head}<p>${t('invResultIntro', { name: nm(ex.result.targetId) })}</p>
         <div class="rolecard ${L ? 'L' : 'F'}" style="cursor:default">
           <div class="rolecard-inner">
-            <div class="rolecard-party">👁️ İSTİHBARAT RAPORU</div>
+            <div class="rolecard-party">${esc(t('invReportTitle'))}</div>
             <div class="rolecard-art">${L ? SVG.scales : SVG.crown}</div>
-            <div class="rolecard-banner">${L ? 'ÖZGÜRLÜK' : 'KUMPAS'}</div>
+            <div class="rolecard-banner">${esc(L ? t('tileLib') : t('tileFas'))}</div>
           </div>
         </div>
-        <p class="muted small gap">Gölge Lider de "KUMPAS" tarafında görünür. Bu bilgiyi paylaşmak ya da gizlemek sana kalmış.</p>
-        <button class="primary block" data-act="ack">Tamam, devam et</button></div>`;
+        <p class="muted small gap">${esc(t('invNote'))}</p>
+        <button class="primary block" data-act="ack">${esc(t('okContinueBtn'))}</button></div>`;
     }
-    return `<div class="card-panel accent">${head}<p>Taraf dosyasını inceleyeceğin üyeyi seç.</p>
-      ${picker(others, null, (id) => (ex.investigated.includes(id) ? 'Daha önce incelendi' : null))}
-      <button class="primary block" data-act="investigate" ${ui.sel ? '' : 'disabled'}>Taraf Dosyasını İncele</button></div>`;
+    return `<div class="card-panel accent">${head}<p>${esc(t('invPickDesc'))}</p>
+      ${picker(others, null, (id) => (ex.investigated.includes(id) ? t('alreadyInv') : null))}
+      <button class="primary block" data-act="investigate" ${ui.sel ? '' : 'disabled'}>${esc(t('invBtn'))}</button></div>`;
   }
   if (ex.type === 'special')
-    return `<div class="card-panel accent">${head}<p>Sıradaki Meclis Başkanı olacak üyeyi belirle.</p>
-      ${picker(others)}<button class="primary block" data-act="special" ${ui.sel ? '' : 'disabled'}>Meclis Başkanı Ata</button></div>`;
-  return `<div class="card-panel accent">${head}<p>Meclisten ihraç edeceğin üyeyi seç. Gölge Lider ihraç edilirse Temsilciler kazanır.</p>
-    ${picker(others)}<button class="danger block" data-act="kill" ${ui.sel ? '' : 'disabled'}>Meclisten İhraç Et</button></div>`;
+    return `<div class="card-panel accent">${head}<p>${esc(t('specDesc'))}</p>
+      ${picker(others)}<button class="primary block" data-act="special" ${ui.sel ? '' : 'disabled'}>${esc(t('specBtn'))}</button></div>`;
+  return `<div class="card-panel accent">${head}<p>${esc(t('killDesc'))}</p>
+    ${picker(others)}<button class="danger block" data-act="kill" ${ui.sel ? '' : 'disabled'}>${esc(t('killBtn'))}</button></div>`;
 }
 
-/* --- Modallar --- */
+/* --- Modals --- */
 
 function roleModal() {
   const y = state.you;
-  const r = ROLE[y.role];
+  const r = getRole(y.role);
   const allies = y.allies;
   let allyTxt = '';
   if (y.role === 'F') {
-    allyTxt = `<div class="allies"><b>Gizli ortakların:</b><br>${allies.map((a) => `${a.role === 'H' ? '👑' : '🎭'} ${nm(a.id)} (${ROLE[a.role].name})`).join('<br>')}</div>`;
+    allyTxt = `<div class="allies">${t('secretAllies')}<br>${allies.map((a) => `${a.role === 'H' ? '👑' : '🎭'} ${nm(a.id)} (${esc(getRole(a.role).name)})`).join('<br>')}</div>`;
   } else if (y.role === 'H') {
     allyTxt = allies.length
-      ? `<div class="allies"><b>Kumpasçı ortağın:</b><br>${allies.map((a) => `🎭 ${nm(a.id)}`).join('<br>')}</div>`
-      : '<div class="allies muted">Bu üye sayısında Kumpasçıları tanımazsın; onlar seni tanır.</div>';
+      ? `<div class="allies">${t('conspiratorAlly')}<br>${allies.map((a) => `🎭 ${nm(a.id)}`).join('<br>')}</div>`
+      : `<div class="allies muted">${esc(t('leaderBlind'))}</div>`;
   }
   return `<div class="overlay"><div class="modal">
-    <h3 class="center">Gizli Kimlik Zarfın</h3>
+    <h3 class="center">${esc(t('envelopeTitle'))}</h3>
     <div class="rolecard ${ui.roleFace ? y.role : 'hidden'}" data-act="roleFlip">
       ${ui.roleFace
         ? `<div class="rolecard-inner">
-            <div class="rolecard-banner">${r.name}</div>
+            <div class="rolecard-banner">${esc(r.name)}</div>
             <div class="rolecard-art">${r.art}</div>
-            <div class="rolecard-party">TARAF: ${r.party}</div>
-            <p>${r.goal}</p>
+            <div class="rolecard-party">${esc(t('partyPrefix', { party: r.party }))}</div>
+            <p>${esc(r.goal)}</p>
           </div>`
-        : '<div style="font-size:2.8rem">✉️</div><h2>Zarfı açmak için dokun</h2><p class="small">Kimse ekranına bakmıyorken kontrol et.</p>'}
+        : `<div style="font-size:2.8rem">✉️</div><h2>${esc(t('envelopeTap'))}</h2><p class="small">${esc(t('envelopePrivacy'))}</p>`}
     </div>
     ${ui.roleFace ? allyTxt : ''}
-    <button class="primary block gap" data-act="roleClose">${ui.roleFace ? 'Zarfı gizle ve kapat' : 'Kapat'}</button>
+    <button class="primary block gap" data-act="roleClose">${esc(ui.roleFace ? t('hideAndClose') : t('closeBtn'))}</button>
   </div></div>`;
 }
 
 function roleSummaryItems(players, youId) {
   const sorted = [...players].sort((a, b) => ['H', 'F', 'L'].indexOf(a.role) - ['H', 'F', 'L'].indexOf(b.role));
-  return sorted.map((p) => `<div class="pl ${p.id === youId ? 'me' : ''}">
-    <span class="nm">${esc(p.name)}</span><span class="tag ${p.role === 'L' ? 'lib' : 'fas'}">${ROLE[p.role].icon} ${ROLE[p.role].name}</span></div>`).join('');
+  return sorted.map((p) => {
+    const r = getRole(p.role);
+    return `<div class="pl ${p.id === youId ? 'me' : ''}">
+      <span class="nm">${esc(p.name)}</span><span class="tag ${p.role === 'L' ? 'lib' : 'fas'}">${r.icon} ${esc(r.name)}</span></div>`;
+  }).join('');
 }
 
 function overHtml() {
@@ -899,23 +1168,32 @@ function overHtml() {
   const L = s.winner === 'L';
   return `<div class="overlay"><div class="modal winner ${s.winner}">
     <div style="width:72px;height:72px;margin:0 auto 8px;color:${L ? 'var(--lib-hi)' : 'var(--gold)'}">${L ? SVG.scales : SVG.crown}</div>
-    <h1>${L ? 'Temsilciler' : 'Kumpasçılar'} kazandı!</h1>
-    <p>${esc(s.winReason || '')}</p>
+    <h1>${esc(L ? t('winLTitle') : t('winFTitle'))}</h1>
+    <p>${esc(I18N.formatWinReason(s))}</p>
     <div class="players" style="text-align:left">${roleSummaryItems(s.players, s.youId)}</div>
     ${s.hostId === s.youId
-      ? '<button class="primary block gap" data-act="toLobby">Lobiye dön (yeni oturum)</button>'
-      : '<p class="muted small gap">Oda sahibi lobiye döndürünce yeni oturum başlayabilir.</p>'}
-    <button class="block gap" data-act="hideOver">Tahtayı incele</button>
+      ? `<button class="primary block gap" data-act="toLobby">${esc(t('backToLobbyBtn'))}</button>`
+      : `<p class="muted small gap">${esc(t('waitHostLobby'))}</p>`}
+    <button class="block gap" data-act="hideOver">${esc(t('inspectBoardBtn'))}</button>
   </div></div>`;
 }
 
-/* ---------- Olaylar ---------- */
+/* ---------- Events ---------- */
 
 app.addEventListener('click', async (e) => {
   const el = e.target.closest('[data-act]');
   if (!el || el.disabled) return;
   const d = el.dataset;
   switch (d.act) {
+    case 'toggleLang':
+      I18N.toggleLang();
+      if (view === 'home') renderHome();
+      else render();
+      break;
+    case 'reconnect':
+      reconnectAttempt = 0;
+      connect(true);
+      break;
     case 'installPwa':
       if (deferredInstall) {
         deferredInstall.prompt();
@@ -927,13 +1205,13 @@ app.addEventListener('click', async (e) => {
     case 'saveServer': {
       syncServerInput();
       const base = serverBase();
-      if (!base) return toast('Sunucu adresi temizlendi.', 'info');
+      if (!base) return toast(t('serverCleared'), 'info');
       try {
         const res = await fetch(base + '/api/ping');
-        if (res.ok) toast('Sunucu bağlantısı başarılı!', 'good');
-        else toast('Sunucu yanıt vermedi (' + res.status + ').', 'bad');
+        if (res.ok) toast(t('serverOk'), 'good');
+        else toast(t('serverBadStatus', { status: res.status }), 'bad');
       } catch {
-        toast('Sunucuya ulaşılamadı. Adresi ve Wi-Fi bağlantısını kontrol et.', 'bad');
+        toast(t('serverUnreachable'), 'bad');
       }
       break;
     }
@@ -942,11 +1220,16 @@ app.addEventListener('click', async (e) => {
       syncServerInput();
       const name = document.getElementById('name').value.trim();
       const code = document.getElementById('code').value.trim().toUpperCase();
-      if (!name) return toast('Önce ismini yaz.', 'bad');
+      if (!name) return toast(t('errEnterName'), 'bad');
       localStorage.setItem('gm_name', name);
-      if (d.act === 'join' && code.length !== 4) return toast('4 harfli oda kodunu gir.', 'bad');
+      if (d.act === 'join' && code.length !== 4) return toast(t('errEnterCode'), 'bad');
       const r = await post(d.act, { name, code });
-      if (r) { ui.lastLogId = null; saveSession({ code: r.code, token: r.token, id: r.id }); safeReplaceHome(); }
+      if (r) {
+        ui.lastLogId = null;
+        ui.inviteCode = '';
+        saveSession({ code: r.code, token: r.token, id: r.id });
+        safeReplaceHome();
+      }
       break;
     }
     case 'watchCreate': {
@@ -958,15 +1241,38 @@ app.addEventListener('click', async (e) => {
     case 'watchJoin': {
       syncServerInput();
       const code = document.getElementById('code').value.trim().toUpperCase();
-      if (code.length !== 4) return toast('4 harfli oda kodunu gir.', 'bad');
+      if (code.length !== 4) return toast(t('errEnterCode'), 'bad');
       const r = await post('watch', { code });
       if (r) { ui.lastLogId = null; saveSession({ code: r.code, watch: true }); safeReplaceHome(); }
       break;
     }
-    case 'copy':
-      try { await navigator.clipboard.writeText(d.link); toast('Bağlantı kopyalandı.', 'good'); }
-      catch { toast(d.link); }
+    case 'copy': {
+      const ok = await copyText(d.link);
+      toast(ok ? t('linkCopied') : d.link, ok ? 'good' : '');
       break;
+    }
+    case 'copyCode': {
+      const ok = await copyText(d.code);
+      toast(ok ? t('codeCopied', { code: d.code }) : d.code, ok ? 'good' : '');
+      break;
+    }
+    case 'shareInvite': {
+      if (navigator.share) {
+        try {
+          await navigator.share({
+            title: t('shareTitle', { code: d.code }),
+            text: t('shareText', { code: d.code }),
+            url: d.link,
+          });
+          break;
+        } catch (err) {
+          if (err && err.name === 'AbortError') break;
+        }
+      }
+      const ok = await copyText(d.link);
+      toast(ok ? t('linkCopied') : d.link, ok ? 'good' : '');
+      break;
+    }
     case 'fullscreen':
       if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
       else document.exitFullscreen?.().catch(() => {});
@@ -976,21 +1282,21 @@ app.addEventListener('click', async (e) => {
       clearSession();
       break;
     case 'start': act('start'); break;
-    case 'toLobby': if (state.phase === 'over' || confirm('Oturum bitirilip lobiye dönülsün mü?')) act('toLobby'); break;
-    case 'pick': ui.sel = ui.sel === d.id ? null : d.id; render(); break;
-    case 'pickCard': ui.sel = ui.sel === Number(d.i) ? null : Number(d.i); render(); break;
+    case 'toLobby': if (state.phase === 'over' || confirm(t('confirmToLobby'))) act('toLobby'); break;
+    case 'pick': ui.sel = ui.sel === d.id ? null : d.id; notify('card'); render(); break;
+    case 'pickCard': ui.sel = ui.sel === Number(d.i) ? null : Number(d.i); notify('card'); render(); break;
     case 'nominate': act('nominate', { target: ui.sel }); break;
-    case 'vote': act('vote', { vote: d.v === '1' }); break;
+    case 'vote': notify('voteCast'); act('vote', { vote: d.v === '1' }); break;
     case 'discard': act('discard', { index: ui.sel }); break;
-    case 'veto': if (confirm('Veto önerilsin mi?')) act('veto'); break;
-    case 'vetoAnswer': act('vetoAnswer', { agree: d.v === '1' }); break;
+    case 'veto': if (confirm(t('confirmVeto'))) act('veto'); break;
+    case 'vetoAnswer': notify('voteCast'); act('vetoAnswer', { agree: d.v === '1' }); break;
     case 'ack': act('ack'); break;
     case 'investigate': act('investigate', { target: ui.sel }); break;
     case 'special': act('special', { target: ui.sel }); break;
-    case 'kill': if (ui.sel && byId(ui.sel) && confirm(`${byId(ui.sel).name} meclisten ihraç edilsin mi?`)) act('kill', { target: ui.sel }); break;
+    case 'kill': if (ui.sel && byId(ui.sel) && confirm(t('confirmKill', { name: byId(ui.sel).name }))) act('kill', { target: ui.sel }); break;
     case 'mute': muted = !muted; localStorage.setItem('gm_mute', muted ? '1' : '0'); unlockAudio(); if (!muted) notify('good'); render(); break;
-    case 'role': ui.roleOpen = true; ui.roleFace = false; render(); break;
-    case 'roleFlip': ui.roleFace = !ui.roleFace; render(); break;
+    case 'role': ui.roleOpen = true; ui.roleFace = false; notify('card'); render(); break;
+    case 'roleFlip': ui.roleFace = !ui.roleFace; notify('card'); render(); break;
     case 'roleClose': ui.roleOpen = false; ui.roleFace = false; render(); break;
     case 'logToggle': ui.logOpen = !ui.logOpen; render(); break;
     case 'voteDetail': ui.voteOpen = !ui.voteOpen; render(); break;
@@ -1008,25 +1314,57 @@ app.addEventListener('keydown', (e) => {
   }
 });
 
+function ensureConnectedOnResume() {
+  if (!session) return;
+  const stale = lastServerActivity && (Date.now() - lastServerActivity > 20000);
+  if (!es || es.readyState !== 1 || stale) {
+    reconnectAttempt = 0;
+    connect(true);
+  }
+}
+
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && session && (!es || es.readyState === 2)) connect();
+  if (!document.hidden) ensureConnectedOnResume();
+});
+window.addEventListener('pageshow', ensureConnectedOnResume);
+window.addEventListener('focus', ensureConnectedOnResume);
+window.addEventListener('online', () => {
+  if (session) {
+    reconnectAttempt = 0;
+    connect(true);
+  }
+});
+window.addEventListener('offline', () => {
+  if (session) {
+    wasDisconnected = true;
+    setConnState('offline');
+  }
 });
 
-const initMasa = (new URLSearchParams(location.search).get('masa') || '').trim().toUpperCase();
-if (initMasa.length === 4) {
+/* ---------- Startup (Invite & Table Deep Links) ---------- */
+
+const initParams = new URLSearchParams(location.search);
+const initTable = (initParams.get('table') || initParams.get('masa') || '').trim().toUpperCase();
+const initCode = (initParams.get('code') || initParams.get('kod') || '').trim().toUpperCase();
+
+if (initTable.length === 4) {
   render();
-  post('watch', { code: initMasa }).then((r) => {
+  post('watch', { code: initTable }).then((r) => {
     if (r) {
       ui.lastLogId = null;
       saveSession({ code: r.code, watch: true });
       safeReplaceHome();
     } else if (session) {
-      connect();
+      connect(false);
     }
   });
+} else if (initCode.length === 4 && (!session || session.code !== initCode)) {
+  // User opened an invite link for a different room: show home with invite pre-filled
+  if (session) clearSession();
+  else render();
 } else if (session) {
   render();
-  connect();
+  connect(false);
 } else {
   render();
 }

@@ -50,7 +50,7 @@ function readBody(req) {
       data += c;
       if (data.length > 10_000) {
         done = true;
-        reject(new GameError('İstek çok büyük.'));
+        reject(new GameError('İstek çok büyük.', 'ERR_BODY_TOO_LARGE'));
       }
     });
     req.on('end', () => {
@@ -58,7 +58,7 @@ function readBody(req) {
       try {
         resolve(data ? JSON.parse(data) : {});
       } catch {
-        reject(new GameError('Geçersiz istek.'));
+        reject(new GameError('Geçersiz istek.', 'ERR_INVALID_JSON'));
       }
     });
   });
@@ -99,7 +99,7 @@ function handleEvents(req, res, url) {
     room.watchers.add(res);
     res.write('retry: 2000\n\n');
     res.write(`event: state\ndata: ${JSON.stringify(room.view(null))}\n\n`);
-    const hb = setInterval(() => res.write(': ping\n\n'), 15000);
+    const hb = setInterval(() => res.write('event: ping\ndata: {}\n\n'), 15000);
     req.on('close', () => {
       clearInterval(hb);
       room.watchers.delete(res);
@@ -117,7 +117,7 @@ function handleEvents(req, res, url) {
   set.add(res);
   player.connected = true;
   broadcast(room);
-  const hb = setInterval(() => res.write(': ping\n\n'), 15000);
+  const hb = setInterval(() => res.write('event: ping\ndata: {}\n\n'), 15000);
   req.on('close', () => {
     clearInterval(hb);
     set.delete(res);
@@ -163,13 +163,13 @@ async function handleApi(req, res, url) {
         return send(res, 200, { code: room.code, watch: true });
       }
       const room = getRoom(body.code);
-      if (!room) throw new GameError('Oda bulunamadı. Kodu kontrol et.');
+      if (!room) throw new GameError('Oda bulunamadı. Kodu kontrol et.', 'ERR_ROOM_NOT_FOUND');
       room.touch();
       return send(res, 200, { code: room.code, watch: true });
     }
     if (url.pathname === '/api/join') {
       const room = getRoom(body.code);
-      if (!room) throw new GameError('Oda bulunamadı. Kodu kontrol et.');
+      if (!room) throw new GameError('Oda bulunamadı. Kodu kontrol et.', 'ERR_ROOM_NOT_FOUND');
       const p = room.addPlayer(body.name);
       return send(res, 200, { code: room.code, token: p.token, id: p.id });
     }
@@ -186,16 +186,21 @@ async function handleApi(req, res, url) {
     if (url.pathname === '/api/action') {
       const room = getRoom(body.code);
       const p = room && room.playerByToken(body.token);
-      if (!p) throw new GameError('Oturum geçersiz.');
+      if (!p) throw new GameError('Oturum geçersiz.', 'ERR_INVALID_SESSION');
       room.act(p.id, body.type, body);
       broadcast(room);
       return send(res, 200, { ok: true });
     }
-    return send(res, 404, { error: 'Bulunamadı' });
+    return send(res, 404, { error: 'Bulunamadı', errorCode: 'ERR_NOT_FOUND' });
   } catch (e) {
-    if (e instanceof GameError) return send(res, 400, { error: e.message });
+    if (e instanceof GameError) {
+      const payload = { error: e.message };
+      if (e.code) payload.errorCode = e.code;
+      if (e.params) payload.errorParams = e.params;
+      return send(res, 400, payload);
+    }
     console.error(e);
-    return send(res, 500, { error: 'Sunucu hatası' });
+    return send(res, 500, { error: 'Sunucu hatası', errorCode: 'ERR_SERVER' });
   }
 }
 

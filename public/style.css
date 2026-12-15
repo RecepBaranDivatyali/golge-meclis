@@ -642,3 +642,51 @@ body.table-mode .table-grid > div > h3:first-child { margin-top: 0 !important; }
 @media (min-width: 820px) {
   .table-grid { grid-template-columns: 1.42fr 1fr; align-items: start; }
 }
+
+/* Dil seçici, bağlantı durumu çubuğu ve davet paylaşımı */
+.home-topbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 4px;
+}
+.lang-btn {
+  padding: 6px 11px;
+  font-size: .82rem;
+  letter-spacing: .04em;
+  border-radius: 9px;
+}
+.conn-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: rgba(150, 29, 53, .26);
+  border: 1.5px solid var(--fas-hi);
+  font-size: .88rem;
+}
+.conn-btn {
+  padding: 6px 10px;
+  font-size: .8rem;
+  white-space: nowrap;
+}
+.clickable-code {
+  cursor: pointer;
+  user-select: all;
+  transition: transform .08s ease, opacity .15s ease;
+}
+.clickable-code:active {
+  transform: scale(.97);
+  opacity: .85;
+}
+.invite-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+}
+.invite-banner {
+  background: linear-gradient(180deg, rgba(214, 175, 88, .16), rgba(20, 27, 38, .92));
+}
