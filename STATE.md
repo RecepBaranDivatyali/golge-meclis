@@ -4,7 +4,7 @@
 - Klasör: `C:\Users\90536\Desktop\Projeler\Gölge Meclis`
 - Oyun: **Gölge Meclis** (`com.golgemeclis.app` · slug: `gizli-hitler`)
 - Teknoloji: Node.js (`game.js`) + Capacitor (Android + iOS) + Render Web
-- Güncel Sürüm: **v1.0.2 (kod 3)**
+- Güncel Sürüm: **v1.0.2 (kod 4)**
 - Web: 🟢 `https://golge-meclis.onrender.com`
 - Mağazalar: Google Play (—) · Apple App Store (🟡 v1.0.2 İncelemede) · Huawei AppGallery (—) · Portföy APK: `gizli-hitler.apk` (3.7 MB)
 - Otomasyon: `npm run android:release`, `npm run android:bump`, `npm run cap:sync`, `.github/workflows/build-apps.yml`, `.github/workflows/deploy-ios.yml` mevcut
